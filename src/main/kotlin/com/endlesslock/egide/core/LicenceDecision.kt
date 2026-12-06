@@ -23,10 +23,10 @@ import org.json.JSONObject
  *   `isActive` = "is premium active?", NOT a global app state. The FREE features IGNORE it (always
  *   on). Only the PREMIUM features (network isolation, SMS, onion, dead-man) consult this verdict.
  *
- * NO "revoked device" branch here. An inactive account is refused at `/api/nonce` / `/api/verify`
- *   (401): the app never gets a JWT, never receives `seconds_remaining`, and falls back to UNKNOWN =
- *   ACTIVE (fail-open). The ONLY way to suspend the credit is server-side (the account stays active,
- *   auth still succeeds, and an explicit `seconds_remaining = 0` is returned).
+ * REVOCATION. There is still NO "revoked device" branch here. A revocation reaches the device as
+ *   an explicit `seconds_remaining <= 0` verdict, with `unlimited = false`, on an authenticated
+ *   `/version`: SUSPENDU_EXPLICITE, then SUSPENDU, then the PREMIUM sources are cut; the free
+ *   sources stay armed.
  * ============================================================================
  */
 object LicenceDecision {
@@ -43,7 +43,7 @@ object LicenceDecision {
         /** `unlimited=true`, or `seconds_remaining > 0` received explicitly. */
         ACTIF_EXPLICITE,
 
-        /** `seconds_remaining <= 0` received explicitly (the ONLY way to suspend). */
+        /** `seconds_remaining <= 0` received explicitly (a credit suspension OR a revocation, see the header). */
         SUSPENDU_EXPLICITE,
 
         /** No verdict received (key absent / never reached the server). We do not cut on this. */
@@ -153,7 +153,8 @@ object LicenceDecision {
     /**
      * Premium status FOR THE GATE, computed on the PERSISTED state (premium active <=> last
      * authenticated `/version` `seconds_remaining > 0`, or lifetime). The local clock NEVER enters
-     * this computation — suspension is server-driven.
+     * this computation: suspension is server-driven (a credit suspension and a revocation both
+     * arrive through this verdict, see the header).
      *
      * @param lifetime the persisted lifetime-licence flag.
      * @param secondsRemainingPersiste the RAW persisted `seconds_remaining` ([CREDIT_INCONNU] if never received).

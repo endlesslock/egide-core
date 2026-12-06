@@ -45,9 +45,9 @@ about how to stop it from erasing.
 
 | Concern | File | What a reader gets from it |
 |---|---|---|
-| Erase triggers | `TriggerLogic.kt` | Every timer, every threshold, the clock-jump guard, the exact second at which each fires. |
+| Erase triggers | `TriggerLogic.kt` | The timers, the thresholds, the clock-jump guard, the exact second at which each fires. |
 | SMS command | `SmsTriggerLogic.kt` | How a message is recognised as a command, and the replay boundary. |
-| Remote erase | `EraserResponseLogic.kt` | Which server response counts as an order, and which does not. |
+| Remote erase | `EraserResponseLogic.kt` | The necessary conditions for a server response to count as an order. |
 | Update safety | `ApkVerificationLogic.kt` | The complete fail-closed rule for accepting an update. |
 | Attestation | `AttestationDecision.kt` | When a key is recorded as hardware-backed. |
 | Update bounds | `OtaLimits.kt` | The ceilings on download size and session token lifetime. |

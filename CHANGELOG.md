@@ -27,13 +27,15 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   (`DeadManTickTest`), which prove that a wall-clock change credits nothing within a boot session.
 - The account-lookup operation (`/api/account`) and the eraser poll are now declared in
   `ClosedSurface.kt`, so the outbound map covers all three onion services end to end.
-- 242 host tests covering the boundaries of every published decision.
+- 240 host tests covering the boundaries of every published decision.
 - `ARCHITECTURE.md`, explaining where the published boundary falls and what trust remains.
 - `SECURITY.md`, with a disclosure policy that explicitly does not require our permission to publish.
 - `VERIFY.md`, for checking a received package against its published hash.
 
 ### Changed
 
+- **Realigned with the application.** The enrolment proof is one `attestation` object; the
+  update path uses `device_uid` (`Device-UID` header, verify body) and `device_id` is gone.
 - **The enrolment-specific id is now the only identity a device has**, for enrolment and for the
   prepaid account alike. The system Android ID has left the contract entirely: it is not sent at
   enrolment, not sent anywhere else, and not stored on the server. What the server keeps is a

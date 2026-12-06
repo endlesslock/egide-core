@@ -21,7 +21,7 @@ class WipeSourceTest {
     )
     private val expectedFree = setOf(
         WipeSource.LOCK_TIMEOUT, WipeSource.FAILED_CODE, WipeSource.TAMPER,
-        WipeSource.ADMIN_DISABLE, WipeSource.PANIC
+        WipeSource.ADMIN_DISABLE, WipeSource.PANIC, WipeSource.REINITIALISATION
     )
 
     @Test

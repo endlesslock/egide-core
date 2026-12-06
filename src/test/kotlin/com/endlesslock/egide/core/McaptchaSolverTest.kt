@@ -81,4 +81,27 @@ class McaptchaSolverTest {
         assertNotNull(sol)
         assertTrue(McaptchaSolver.zerosDeTete(McaptchaSolver.empreinte("x", "y", sol!!.nonce)) >= 1)
     }
+
+    // ── Unsolvable difficulty refused, computation cancellable ──────────────────────────────────
+
+    @Test
+    fun `above the solvable bound (25 bits) immediate refusal, without a single try`() {
+        var appels = 0
+        val sol = McaptchaSolver.resoudre(McaptchaSolver.Defi("c", "s", "salt", 25)) { appels++; false }
+        assertNull(sol)
+        assertEquals("no computation may start", 0, appels)
+        // 24 bits, the solvable bound, is accepted: the computation starts (and stops right here).
+        McaptchaSolver.resoudre(McaptchaSolver.Defi("c", "s", "salt", 24)) { appels++; false }
+        assertEquals(1, appels)
+    }
+
+    @Test(timeout = 5_000)
+    fun `the computation stops as soon as the caller no longer wants it to continue`() {
+        // 24 bits: about 16 million tries expected. A stop is requested at the 4th check, that is
+        // after 3 x PAS_ANNULATION tries: the solver must return null at once.
+        var appels = 0
+        val sol = McaptchaSolver.resoudre(McaptchaSolver.Defi("c", "x", "y", 24)) { appels++ < 3 }
+        assertNull(sol)
+        assertEquals(4, appels)
+    }
 }

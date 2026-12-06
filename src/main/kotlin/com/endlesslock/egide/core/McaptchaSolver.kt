@@ -37,8 +37,22 @@ import java.util.Base64
  */
 object McaptchaSolver {
 
-    /** Max difficulty the solver accepts (the server also caps at 32 bits). Beyond this: refuse. */
+    /**
+     * Max difficulty of the PROTOCOL (the server also caps at 32 bits). The solver itself refuses
+     * above [DIFFICULTE_MAX_SOLUBLE].
+     */
     const val DIFFICULTE_MAX = 32
+
+    /**
+     * Highest difficulty the app agrees to COMPUTE. Under [PLAFOND_NONCE] (2^26 tries), 24 bits
+     * succeed in about 98 % of cases; at 32 bits, in under 2 %, so a hostile portal could make the
+     * device burn 67 million digests per attempt for nothing. Above this bound the solver refuses
+     * at once, without computing anything.
+     */
+    const val DIFFICULTE_MAX_SOLUBLE = 24
+
+    /** How many tries [resoudre] makes between two checks of whether it should keep going. */
+    const val PAS_ANNULATION = 4096
 
     /**
      * Iteration ceiling before giving up (a hostile challenge / too high a difficulty). Aligned with
@@ -90,17 +104,22 @@ object McaptchaSolver {
     /**
      * Solves the challenge: iterates `nonce` from 0 until the digest carries enough zero bits.
      *
-     * @return the [Solution], or `null` if the difficulty is out of bounds ([1, DIFFICULTE_MAX]) or if
-     *   no solution is found under [PLAFOND_NONCE]. A `null` must be handled by the caller as "captcha
-     *   not solved" (do not set the password), not as a silent success.
+     * @param continuer checked every [PAS_ANNULATION] tries: `false` stops the computation (returns
+     *   `null`). The caller wires its coroutine state (`isActive`) to it, so that a computation whose
+     *   screen has gone away does not run on up to the ceiling.
+     * @return the [Solution], or `null` if the difficulty is out of bounds ([1, DIFFICULTE_MAX_SOLUBLE]),
+     *   if the computation is stopped by [continuer], or if no solution is found under
+     *   [PLAFOND_NONCE]. A `null` must be handled by the caller as "captcha not solved" (do not set
+     *   the password), not as a silent success.
      *
      * Performance note: on mobile, this computation is intentionally bounded and must run OFF the main
      * thread (an IO/Default dispatcher) — the caller is responsible for that.
      */
-    fun resoudre(defi: Defi): Solution? {
-        if (defi.difficulty < 1 || defi.difficulty > DIFFICULTE_MAX) return null
+    fun resoudre(defi: Defi, continuer: () -> Boolean = { true }): Solution? {
+        if (defi.difficulty < 1 || defi.difficulty > DIFFICULTE_MAX_SOLUBLE) return null
         var nonce = 0L
         while (nonce < PLAFOND_NONCE) {
+            if (nonce % PAS_ANNULATION == 0L && !continuer()) return null
             val emp = empreinte(defi.string, defi.salt, nonce)
             if (zerosDeTete(emp) >= defi.difficulty) {
                 return Solution(defi.challengeId, nonce, versHex(emp))
@@ -132,7 +151,8 @@ object McaptchaSolver {
     }
 
     /** Shortcut: solve then encode. `null` if the challenge could not be solved. */
-    fun resoudreEtEncoder(defi: Defi): String? = resoudre(defi)?.let { encoderToken(it) }
+    fun resoudreEtEncoder(defi: Defi, continuer: () -> Boolean = { true }): String? =
+        resoudre(defi, continuer)?.let { encoderToken(it) }
 
     /** Digest -> LOWERCASE hex (64 characters). */
     private fun versHex(octets: ByteArray): String {

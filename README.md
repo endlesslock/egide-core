@@ -76,9 +76,9 @@ files decide, they never act.
 
 | File | What it settles |
 |---|---|
-| `TriggerLogic.kt` | Every erase decision: the timers, the clock-jump guard, the failed-attempt threshold. |
+| `TriggerLogic.kt` | The erase decisions on timers: the timers, the clock-jump guard, the failed-attempt threshold. |
 | `SmsTriggerLogic.kt` | Whether an incoming message is the erase command, and the replay boundary. |
-| `EraserResponseLogic.kt` | Whether a response from the remote endpoint is an erase order. |
+| `EraserResponseLogic.kt` | The necessary conditions for a response from the remote endpoint to be an erase order. |
 | `ApkVerificationLogic.kt` | Whether an update package may be installed: rollback protection, signer identity, pinning. |
 | `AttestationDecision.kt` | When a device key may be recorded as hardware-attested. |
 | `OtaLimits.kt` | Hard ceilings on update size and session token lifetime. |
@@ -106,7 +106,7 @@ compiled here. They are published for reading, not for running:
 ./gradlew test
 ```
 
-242 tests, no network access, no device, no emulator. They pin the exact boundaries: the second at
+240 tests, no network access, no device, no emulator. They pin the exact boundaries: the second at
 which a timer fires, the version code that is refused, the response that does not erase, the credit
 verdict that suspends the paid tier, the captcha proof-of-work that matches the server byte for byte.
 
@@ -162,9 +162,8 @@ pinned by a published test.
   burning CPU (`McaptchaSolver.kt`); the proof of work is a computation, not a fingerprint.
 - *Set the web password*: the account identifier `device_uid`, the password **you** chose for your
   web account, a solved proof-of-work token, and a one-time possession proof.
-- *Recharge and verify*: the account identifier `device_uid`, the tier, the payment rail (the app
-  hard-codes Monero and never opens a card or clearnet checkout URL), and then the payment
-  reference to check it.
+- *Recharge and verify*: the account identifier `device_uid`, the tier, the payment rail (the
+  published version offers Monero only), and then the payment reference to check it.
 
 So the **complete** list of what ever leaves the device is: an enrolment-specific id, an account
 identifier, a public key, an attestation chain, signatures over a server challenge and over server

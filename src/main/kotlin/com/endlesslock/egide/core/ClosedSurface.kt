@@ -204,8 +204,9 @@ object ClosedSurface {
      * Polls the eraser onion service for a pending erase order. Recurring, over Tor.
      *
      * This is the remote trigger. The onion address is self-authenticating (reaching it proves you
-     * are talking to the holder of its key), so a non-empty response is treated as the order to
-     * erase; the decision that reads that response is published in [EraserResponseLogic].
+     * are talking to the holder of its key), so a successful response whose body is the expected
+     * order is treated as the order to erase. The necessary conditions of that decision are
+     * published in [EraserResponseLogic]; the expected order itself is not.
      *
      * - Sends: **nothing**. The request carries no body and no identifier; it only reads whether an
      *   order is waiting. Failing to reach the address is the normal, quiet state.
@@ -242,9 +243,8 @@ object ClosedSurface {
     /**
      * Creates a recharge and checks its payment. `POST /recharge` then `POST /recharge/verifier`, over Tor.
      *
-     * - Sends: the account identifier `device_uid`, the chosen tier, the payment rail (the app
-     *   hard-codes Monero and never opens a card/clearnet checkout URL), and then the payment
-     *   reference to verify it.
+     * - Sends: the account identifier `device_uid`, the chosen tier, the payment rail (the
+     *   published version offers Monero only), and then the payment reference to verify it.
      * - Does not send: anything about the person or the contents of the device.
      */
     fun rechargeCredit(): Unit = closed()

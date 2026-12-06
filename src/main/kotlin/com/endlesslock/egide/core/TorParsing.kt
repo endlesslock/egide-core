@@ -5,7 +5,7 @@ package com.endlesslock.egide.core
  * [TriggerLogic] and [ApkVerificationLogic], so it is unit-testable on a host JVM (see
  * `TorParsingTest`).
  *
- * These two functions used to live inside the Tor manager, which depends on Android, and were
+ * These functions used to live inside the Tor manager, which depends on Android, and were
  * therefore untestable without a device. Resolving the SOCKS port is security-critical: a
  * mis-parsed port breaks the onion channel, and that channel carries both the remote erase order
  * and the software updates. The pure parsing is isolated here; the manager only fetches the raw
@@ -26,14 +26,27 @@ object TorParsing {
      * @param default fallback port, typically 9050.
      * @return a port in `1..65535`, or [default] when it cannot be resolved.
      */
-    fun parseSocksPort(listener: String?, default: Int): Int {
-        if (listener.isNullOrBlank()) return default
+    fun parseSocksPort(listener: String?, default: Int): Int = parseSocksPortOrNull(listener) ?: default
+
+    /**
+     * Variant WITHOUT a fallback: `null` when the port cannot be resolved.
+     *
+     * Falling back to 9050 is acceptable for a diagnostic, never for ARMING the onion channel.
+     * Building a client on a GUESSED port would amount to announcing "Tor confirmed operational"
+     * while not knowing where Tor listens: if another local process holds 9050, the channel would
+     * point at a foreign proxy. A caller about to act irreversibly therefore uses this variant and
+     * waits for a REAL resolution (fail-closed: no port, no channel).
+     *
+     * @param listener raw response from the control port. May be `null` or blank.
+     * @return a port in `1..65535`, or `null` when it cannot be resolved.
+     */
+    fun parseSocksPortOrNull(listener: String?): Int? {
+        if (listener.isNullOrBlank()) return null
         return listener.trim()
             .substringAfterLast(':')
             .trim('"', ' ')
             .toIntOrNull()
             ?.takeIf { it in 1..65535 }
-            ?: default
     }
 
     /**

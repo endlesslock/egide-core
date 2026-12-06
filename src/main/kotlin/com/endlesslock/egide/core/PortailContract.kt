@@ -107,8 +107,8 @@ object PortailContract {
 
     /**
      * POST /recharge (card): a `checkout.stripe.com` URL that would be opened in the SYSTEM BROWSER.
-     * The published app never emits the card rail (it hard-codes monero, see [RAIL_MONERO]), so this
-     * field is part of the server contract but is not exercised by the app.
+     * The published version offers Monero only ([RAIL_MONERO]), so this field is part of the server
+     * contract but is not read by it.
      */
     const val KEY_URL_CHECKOUT = "url_checkout"
 

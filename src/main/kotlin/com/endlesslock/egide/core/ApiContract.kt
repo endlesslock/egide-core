@@ -29,10 +29,10 @@ import org.json.JSONObject
  *     mixed versions workable.
  *
  * DELIBERATELY OUT OF SCOPE HERE
- *   - The remote-erase channel. Its semantics are "a non-empty response means
- *     erase", with no application-layer protocol on top: the endpoint is a bare
- *     responder, authenticated by the onion address itself. This contract does
- *     not apply to it, and its behaviour is frozen. It is still an outbound
+ *   - The remote-erase channel. A successful response whose body is the expected
+ *     order means erase, with no application-layer protocol on top: the endpoint
+ *     is a bare responder, authenticated by the onion address itself. This
+ *     contract does not apply to it, and its behaviour is frozen. It is still an outbound
  *     network operation, and it is declared as one in `ClosedSurface.kt`.
  *   - The SMS channel, which is not HTTP at all.
  *   - The licensing/recharge portal, a SEPARATE onion service with its own
@@ -66,8 +66,13 @@ object ApiContract {
     /** Header carrying [PROTOCOL_VERSION] on every request, for both enrolment and updates. */
     const val HEADER_PROTOCOL = "X-Proto-Version"
 
-    /** Header identifying the sending device; used by the update path to bind the nonce to it. */
-    const val HEADER_DEVICE_ID = "Device-ID"
+    /**
+     * Header carrying the device's PRE-AUTHENTICATION identity on `GET /api/nonce`: the `device_uid`
+     * returned by `/enroll`, derived by the server from the esid. The server binds the nonce to it.
+     * The wire value mirrors the server's own; changing it on one side only would cost every device
+     * its session token.
+     */
+    const val HEADER_DEVICE_UID = "Device-UID"
 
     /** Bearer authorization header for the authenticated update endpoints. */
     const val HEADER_AUTHORIZATION = "Authorization"
@@ -76,7 +81,7 @@ object ApiContract {
     // All RELATIVE: they are prefixed with the base URL of the shared onion service. Enrolment goes
     // through that SAME hidden service as the update channel; there is no clearnet path left.
 
-    /** Enrolment: registers the (device id, public key) pair. POST, over Tor. */
+    /** Enrolment: registers the (esid, public key) pair. POST, over Tor. */
     const val PATH_ENROLL = "/enroll"
 
     /**
@@ -97,7 +102,7 @@ object ApiContract {
     /** Update: reachability probe. GET; a 2xx means the server is up. */
     const val PATH_HEALTH = "/health"
 
-    /** Update: obtain a nonce to sign. GET, with the [HEADER_DEVICE_ID] header. */
+    /** Update: obtain a nonce to sign. GET, with the [HEADER_DEVICE_UID] header. */
     const val PATH_NONCE = "/api/nonce"
 
     /** Update: verify the ECDSA signature over the nonce. POST; returns a session token. */
@@ -108,18 +113,6 @@ object ApiContract {
 
     /** Update: download the package. GET, authenticated by the session token. */
     const val PATH_DOWNLOAD = "/download"
-
-    /**
-     * Account lookup for an ALREADY ENROLLED device. POST, Bearer JWT required.
-     *
-     * This is NOT a re-enrolment: the device identity (`device_id`, public key, Keystore key) is
-     * never touched. It returns the device's account identifier ([KEY_DEVICE_UID], the non-secret
-     * web-login handle) and a short-lived [KEY_BOOTSTRAP_TOKEN]. The optional [KEY_ESID] in the
-     * body lets the server compute the reset-proof account identifier for a device enrolled before
-     * the account system existed; a missing account identifier with no `esid` supplied is answered
-     * with [ERREUR_DEVICE_UID_ABSENT], and the app retries with its `esid`.
-     */
-    const val PATH_ACCOUNT = "/api/account"
 
     // =================== QUERY PARAMETERS ===================
 
@@ -140,55 +133,8 @@ object ApiContract {
     // =================== JSON KEYS (request and response bodies) ===================
     // Centralised so that app and server share an identical schema, with no magic strings.
 
-    /**
-     * Identifier of the device on the UPDATE path only: the [HEADER_DEVICE_ID] header and the body
-     * of [PATH_VERIFY]. The wire name has not changed; the VALUE it carries has. It used to be the
-     * system Android ID. It is now the account identifier [KEY_DEVICE_UID], which the device
-     * persists when it registers.
-     *
-     * The system Android ID no longer appears in ANY request this application makes. Enrolment does
-     * not carry it, and neither does anything else.
-     *
-     * It is a STABLE per-device value. It is not personal data and says nothing about the contents
-     * of the device, but it is a linking identifier: the server can tell that two requests carrying
-     * the same value came from the same device. That is stated plainly here rather than glossed as
-     * "opaque".
-     */
-    const val KEY_DEVICE_ID = "device_id"
-
     /** Device public key, X.509 SubjectPublicKeyInfo, Base64. Enrolment. */
     const val KEY_PUBLIC_KEY = "public_key"
-
-    /**
-     * Chain of **hardware attestation** certificates for the key, each certificate Base64-encoded
-     * DER. Enrolment, FIRST proof path.
-     *
-     * It is sent when the device has no key yet, which is the case after a factory reset or on a
-     * first install: the key is created with [KEY_CHALLENGE] sealed into it, and the chain proves
-     * both that the key is backed by the secure hardware of a genuine device and that this exact
-     * challenge was answered. It is absent on the second proof path, where the key already exists
-     * and [KEY_CHALLENGE_SIGNATURE] is sent instead. Exactly one of the two travels.
-     */
-    const val KEY_ATTESTATION_CHAIN = "attestation_chain"
-
-    /**
-     * The enrolment challenge returned by [PATH_ENROLL_CHALLENGE]. The device answers it either by
-     * sealing it into a freshly created attested key, or by signing it with the key it already
-     * holds. Enrolment.
-     */
-    const val KEY_CHALLENGE = "challenge"
-
-    /**
-     * Signature over [KEY_CHALLENGE] with the key the device ALREADY holds. Enrolment, SECOND
-     * proof path.
-     *
-     * Keystore keys survive an application reinstall and a clearing of its data, so a device in
-     * that situation still owns its key and its public key has not changed. Re-creating the key
-     * just to seal a fresh challenge into it would change the public key for nothing, and the
-     * server would read that as a rotation. So the device signs the challenge instead, which proves
-     * possession without touching the key. ECDSA P-256, DER, Base64.
-     */
-    const val KEY_CHALLENGE_SIGNATURE = "challenge_signature"
 
     /** Single-use nonce supplied by the server. Update authentication. */
     const val KEY_NONCE = "nonce"
@@ -248,8 +194,13 @@ object ApiContract {
     const val KEY_UNLIMITED = "unlimited"
 
     /**
-     * Account identifier, NOT secret (it doubles as the web-login handle). Hex string (HMAC-SHA256,
-     * 64 characters). Response to `/version` AND `/api/account`.
+     * Account identifier AND pre-authentication identity of the device. NOT secret (it doubles as
+     * the web-login handle). Hex string (HMAC-SHA256, 64 characters), computed and returned by the
+     * server.
+     *
+     * Three uses, all under this same key: the response to `/enroll`, the response to `/version`
+     * and to `/api/account`, and the BODY of `POST /api/verify`. The system Android ID appears in no
+     * request this application makes.
      *
      * It is a linking identifier: it ties this device's version checks, its portal password and its
      * recharges to the same device. It is derived from the device, carries nothing personal, and is
@@ -272,12 +223,43 @@ object ApiContract {
     const val KEY_ESID = "esid"
 
     /**
+     * The enrolment challenge returned by [PATH_ENROLL_CHALLENGE], bound to the esid by the server.
+     * The device answers it either by sealing it into a freshly created attested key, or by signing
+     * it with the key it already holds. Enrolment.
+     */
+    const val KEY_CHALLENGE = "challenge"
+
+    /**
+     * Enrolment proof, a JSON OBJECT. It carries EITHER a certificate chain under [KEY_CHAIN] OR a
+     * signature under [KEY_SIGNATURE], never both. See [Attestation].
+     */
+    const val KEY_ATTESTATION = "attestation"
+
+    /**
+     * Sub-key of [KEY_ATTESTATION]: the chain of **hardware attestation** certificates of a freshly
+     * created key, each certificate Base64-encoded DER, from leaf to root.
+     */
+    const val KEY_CHAIN = "chain"
+
+    /**
      * Proof of DEVICE POSSESSION, single-use, short TTL, bound to the `device_uid`. Returned by
      * `/api/account` (the app has already proved its StrongBox key to obtain the JWT). It is handed
      * to the portal on the first password set (see `PortailContract`); it is never sent back to the
      * enrolment/update server by the app.
      */
     const val KEY_BOOTSTRAP_TOKEN = "bootstrap_token"
+
+    /**
+     * Account lookup for an ALREADY ENROLLED device. POST, Bearer JWT required.
+     *
+     * This is NOT a re-enrolment: the device identity (public key, Keystore key) is never touched.
+     * The body is `{esid}`, OPTIONAL. It returns the device's account identifier
+     * ([KEY_DEVICE_UID], the non-secret web-login handle) and a short-lived [KEY_BOOTSTRAP_TOKEN].
+     * The optional [KEY_ESID] lets the server compute the account identifier for a device enrolled
+     * before the account system existed; a missing account identifier with no `esid` supplied is
+     * answered with [ERREUR_DEVICE_UID_ABSENT], and the app retries with its `esid`.
+     */
+    const val PATH_ACCOUNT = "/api/account"
 
     /** 409 body on `/api/account`: `device_uid` is null and no `esid` was supplied; the app must resend with its ESID. */
     const val ERREUR_DEVICE_UID_ABSENT = "device_uid_absent"
@@ -299,22 +281,24 @@ object ApiContract {
     // =================== TRANSFER OBJECTS ===================
 
     /**
-     * Body of the enrolment challenge request: `POST` over **Tor** to [PATH_ENROLL_CHALLENGE].
-     *
-     * It carries ONE field, and there is nothing else it could usefully carry: the challenge is
-     * bound to the enrolment-specific id, which is the only identity the device has before it is
-     * registered. No device identifier, no public key, nothing about the person, nothing about the
-     * contents of the device.
-     *
-     * @property esid the enrolment-specific id the challenge will be bound to.
+     * Enrolment proof. Exactly one of the two travels:
+     *  - [Chaine]: the device is not enrolled yet, or the server refused its current identity. A key
+     *    is created with the challenge sealed into it, and the full attestation chain is sent, as
+     *    `{chain: [...]}`, from leaf to root.
+     *  - [Signature]: the device signs the challenge with its existing key, so its public key
+     *    does not change, sent as `{signature: "..."}`. ECDSA P-256, DER, Base64.
      */
-    data class ChallengeRequest(
-        val esid: String
-    ) {
-        /** Serialises to JSON conforming to the contract, using the centralised key above. */
-        fun toJson(): String = JSONObject().apply {
-            put(KEY_ESID, esid)
-        }.toString()
+    sealed class Attestation {
+        data class Chaine(val certs: List<String>) : Attestation()
+        data class Signature(val der: String) : Attestation()
+
+        /** Serialises the `attestation` object: `{chain: [...]}` OR `{signature: "..."}`. */
+        fun toJsonObject(): JSONObject = JSONObject().apply {
+            when (val a = this@Attestation) {
+                is Chaine -> put(KEY_CHAIN, JSONArray(a.certs))
+                is Signature -> put(KEY_SIGNATURE, a.der)
+            }
+        }
     }
 
     /**
@@ -326,56 +310,61 @@ object ApiContract {
      * Android ID used to be here and is gone. What identifies the device is its enrolment-specific
      * id, and nothing else.
      *
-     * Exactly one of the two proofs travels, and which one depends on whether the device still
-     * holds its key:
-     *  - no key held, that is a fresh install or a device just reformatted: the key is created with
-     *    the challenge sealed into it, and [attestationChain] carries the proof;
-     *  - key still held, that is the application reinstalled or its data cleared: the public key has
-     *    not changed, so re-creating it would look like a rotation for nothing. The device signs the
-     *    challenge instead and [challengeSignature] carries the proof.
-     *
-     * @property esid       the enrolment-specific id. REQUIRED; there is no fallback identifier.
-     * @property publicKey  EC P-256 public key, X.509 SPKI, Base64. Not sensitive.
+     * @property esid        the enrolment-specific id. REQUIRED; there is no fallback identifier.
+     * @property publicKey   EC P-256 public key, X.509 SPKI, Base64. Not sensitive.
+     * @property attestation the proof that the challenge was answered, see [Attestation].
      */
     data class EnrollRequest(
         val esid: String,
         val publicKey: String,
-        val attestationChain: List<String>? = null,
-        val challengeSignature: String? = null
+        val attestation: Attestation,
     ) {
         /**
-         * Serialises to JSON conforming to the contract, using the centralised keys above. The two
-         * mandatory fields are always written, blank included: the esid is not an optional field
+         * Serialises to JSON conforming to the contract, using the centralised keys above. All
+         * three fields are always written, a blank esid included: the esid is not an optional field
          * that disappears when empty, it is the identity, and an unusable one has to reach the
-         * server to be refused. Each proof field is written only when present.
+         * server to be refused.
          */
         fun toJson(): String = JSONObject().apply {
             put(KEY_ESID, esid)
             put(KEY_PUBLIC_KEY, publicKey)
-            if (!attestationChain.isNullOrEmpty()) {
-                put(KEY_ATTESTATION_CHAIN, JSONArray(attestationChain))
-            }
-            if (!challengeSignature.isNullOrEmpty()) {
-                put(KEY_CHALLENGE_SIGNATURE, challengeSignature)
-            }
+            put(KEY_ATTESTATION, attestation.toJsonObject())
         }.toString()
+    }
+
+    /**
+     * Body of the enrolment challenge request: `POST` over **Tor** to [PATH_ENROLL_CHALLENGE].
+     *
+     * It carries ONE field, and there is nothing else it could usefully carry: the challenge is
+     * bound to the enrolment-specific id, which is the only identity the device has before it is
+     * registered. No device identifier, no public key, nothing about the person, nothing about the
+     * contents of the device.
+     *
+     * @property esid the enrolment-specific id the challenge will be bound to.
+     */
+    data class ChallengeRequest(val esid: String) {
+        /** Serialises to JSON conforming to the contract, using the centralised key above. */
+        fun toJson(): String = JSONObject().apply { put(KEY_ESID, esid) }.toString()
     }
 
     /**
      * Body of the update authentication request: `POST` over Tor to [PATH_VERIFY].
      *
-     * @property deviceId  device identifier.
+     * @property deviceUid the device's pre-authentication identity: the `device_uid` returned by
+     *   `/enroll` and persisted by the app. It is the SAME value as the one sent in the
+     *   [HEADER_DEVICE_UID] header to [PATH_NONCE]: the server binds the nonce to it and requires
+     *   the match.
      * @property nonce     nonce received from the server.
      * @property signature ECDSA signature over the nonce, DER, Base64.
      */
     data class VerifyRequest(
-        val deviceId: String,
+        val deviceUid: String,
         val nonce: String,
         val signature: String
     ) {
         /** Serialises to JSON conforming to the contract. */
         fun toJson(): String = JSONObject().apply {
-            put(KEY_DEVICE_ID, deviceId)
+            put(KEY_DEVICE_UID, deviceUid)
             put(KEY_NONCE, nonce)
             put(KEY_SIGNATURE, signature)
         }.toString()

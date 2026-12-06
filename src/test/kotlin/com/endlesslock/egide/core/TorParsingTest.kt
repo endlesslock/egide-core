@@ -1,6 +1,7 @@
 package com.endlesslock.egide.core
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Test
 
 /**
@@ -45,6 +46,27 @@ class TorParsingTest {
 
     @Test fun `unix socket listener - non-numeric after the colon - fallback`() =
         assertEquals(default, TorParsing.parseSocksPort("unix:/run/tor/socks.sock", default))
+
+    // parseSocksPortOrNull: no fallback, a corrupt response must never become 9050
+
+    @Test fun `no fallback - nominal port resolved`() =
+        assertEquals(9050, TorParsing.parseSocksPortOrNull("127.0.0.1:9050"))
+
+    @Test fun `no fallback - non-standard port resolved`() =
+        assertEquals(9151, TorParsing.parseSocksPortOrNull("\"127.0.0.1:9151\""))
+
+    @Test fun `no fallback - missing or empty response gives null`() {
+        assertNull(TorParsing.parseSocksPortOrNull(null))
+        assertNull(TorParsing.parseSocksPortOrNull(""))
+        assertNull(TorParsing.parseSocksPortOrNull("   "))
+    }
+
+    @Test fun `no fallback - corrupt response gives null never 9050`() {
+        assertNull(TorParsing.parseSocksPortOrNull("127.0.0.1:abc"))
+        assertNull(TorParsing.parseSocksPortOrNull("127.0.0.1:70000"))
+        assertNull(TorParsing.parseSocksPortOrNull("127.0.0.1:0"))
+        assertNull(TorParsing.parseSocksPortOrNull("unix:/run/tor/socks.sock"))
+    }
 
     // compactBootstrapPhase
 

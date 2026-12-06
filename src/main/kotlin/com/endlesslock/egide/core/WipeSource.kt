@@ -61,4 +61,6 @@ enum class WipeSource(val premium: Boolean) {
 
     /** The manual panic button (an explicit user action). Never gated. */
     PANIC(premium = false),
+
+    REINITIALISATION(premium = false),
 }

@@ -7,23 +7,26 @@ import org.junit.Test
 /**
  * HOST unit tests (JVM, no Android) for [EraserResponseLogic].
  *
- * SAFETY invariant: an irreversible erase is decided ONLY on an HTTP success (2xx) carrying a
- * non-empty body, matching the server contract "answers 200, so erase". Any non-2xx response,
- * including a 404 or 500 error page with a non-empty body, is safe and triggers NOTHING.
+ * These tests pin the NECESSARY conditions published in [EraserResponseLogic]: an irreversible erase
+ * is possible ONLY on an HTTP success (2xx) carrying a non-empty body. Any non-2xx response,
+ * including a 404 or 500 error page with a non-empty body, is safe and triggers NOTHING. "Triggers"
+ * below means "passes the published function"; the application additionally requires the body to
+ * be an expected order, which is not published, so the sample bodies below are not a statement of
+ * what erases a real device.
  */
 class EraserResponseLogicTest {
 
     // ---------------------------------------------------------------------------------------------
-    // Nominal behaviour: 200 with a body means erase. Unchanged.
+    // 2xx with a body passes the published necessary conditions.
     // ---------------------------------------------------------------------------------------------
 
     @Test
-    fun `200 with a non-empty body triggers the erase`() {
+    fun `200 with a non-empty body passes the necessary conditions`() {
         assertTrue(EraserResponseLogic.shouldTriggerWipe(200, "WIPE"))
     }
 
     @Test
-    fun `the whole 2xx range with a body triggers the erase`() {
+    fun `the whole 2xx range with a body passes the necessary conditions`() {
         for (code in 200..299) {
             assertTrue("code $code should trigger", EraserResponseLogic.shouldTriggerWipe(code, "x"))
         }

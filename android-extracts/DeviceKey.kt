@@ -95,39 +95,19 @@ object DeviceKey {
     }
 
     /**
-     * DELIBERATE re-provisioning: deletes the existing key and generates a new one. The new public
-     * key has to be registered on the server, otherwise authentication will fail.
-     *
-     * @return the new Base64 public key, or `null` on failure.
-     */
-    fun regenerate(): String? {
-        return try {
-            val ks = KeyStore.getInstance(KEYSTORE).apply { load(null) }
-            if (ks.containsAlias(ALIAS)) ks.deleteEntry(ALIAS)
-            ensureKeyPair()
-            getPublicKeyBase64()
-        } catch (e: Exception) {
-            Log.e(TAG, "Cannot regenerate the key: ${e.message}")
-            null
-        }
-    }
-
-    /**
      * (Re)generates the identity key WITH a **hardware attestation challenge**.
      *
      * A key created this way produces a **certificate chain** (see [getAttestationChainBase64])
      * signed up to Google's attestation root, proving that the key really is backed by the secure
      * hardware of a genuine device, and embedding the supplied `challenge` as a replay anchor. The
-     * challenge is meant to be issued by the server, from a dedicated endpoint, just before
-     * enrolment. That endpoint does not exist server-side yet: once it is live, the server will
-     * check that the chain answers the challenge it issued, along with the package name and the
-     * device-owner state. There is no enrolment token.
+     * challenge is issued by the server, from [ApiContract.PATH_ENROLL_CHALLENGE], just before
+     * enrolment. There is no enrolment token.
      *
      * The challenge can only be set when the key is CREATED, so this method **deletes** the
      * existing key and regenerates one. The public key changes and must be registered again. That
-     * is exactly why it is called only when no key is held: a device that still holds its key
-     * proves it answered the challenge by SIGNING the challenge instead, which leaves the public
-     * key alone.
+     * is why it is called only when the device is not enrolled yet, or when the server refused its
+     * current identity: an enrolled device SIGNS the challenge instead, which leaves the public key
+     * alone.
      *
      * @param challenge the challenge bytes to seal into the attestation certificate.
      * @return `true` if the attested key was generated, `false` otherwise. After a failure a
@@ -152,9 +132,7 @@ object DeviceKey {
      * Exports the key's **attestation certificate chain**, each certificate as DER then Base64.
      *
      * The first element is the leaf certificate, which is our key; the following ones climb toward
-     * Google's attestation root. It is meant to be sent to the server, which will verify the chain
-     * up to that root, the hardware anchoring, and the challenge, once that server-side check
-     * exists.
+     * Google's attestation root. It is sent to the server at enrolment.
      *
      * @return the list of Base64 certificates, or `null` when no attestation chain exists. A
      *         non-attested key has a single self-referential certificate, and that yields `null`.

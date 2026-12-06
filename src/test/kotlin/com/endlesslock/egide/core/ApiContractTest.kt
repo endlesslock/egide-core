@@ -15,14 +15,11 @@ import org.junit.Test
  *  - Every constant for HTTP headers, endpoint paths, parameters and JSON keys: each must equal
  *    EXACTLY the expected string. The server is built as a mirror of this file, so any drift in a
  *    literal would break the contract between them.
- *  - [ApiContract.EnrollRequest.toJson]: the mandatory fields are present, and the semantics of the
- *    OPTIONAL `attestation_chain` and `esid` fields:
- *      - a null (or empty) chain means the key is ABSENT,
- *      - a non-empty list means the key is PRESENT, as a JSON array with the right content in the
- *        right order,
- *      - a null or blank `esid` means the key is ABSENT, a non-blank one means it is PRESENT.
- *    There is NO enrolment token any more: the body must never carry an `enroll_token`.
- *  - [ApiContract.VerifyRequest.toJson]: the three fields are present, and no unexpected key.
+ *  - [ApiContract.EnrollRequest.toJson]: exactly three keys, `esid`, `public_key` and the
+ *    `attestation` OBJECT, which carries EITHER `chain` (a JSON array, leaf to root, order kept)
+ *    for [ApiContract.Attestation.Chaine], OR `signature` for [ApiContract.Attestation.Signature].
+ *    There is NO enrolment token and NO device identifier in the body.
+ *  - [ApiContract.VerifyRequest.toJson]: `device_uid`, `nonce` and `signature`, no unexpected key.
  *  - The prepaid-credit and account keys added with the licensing/portal work.
  *
  * Everything here is PURE, with no Android context and no keystore.
@@ -60,8 +57,8 @@ class ApiContractTest {
     }
 
     @Test
-    fun `the device identifier header is Device-ID`() {
-        assertEquals("Device-ID", ApiContract.HEADER_DEVICE_ID)
+    fun `the device identity header is Device-UID`() {
+        assertEquals("Device-UID", ApiContract.HEADER_DEVICE_UID)
     }
 
     @Test
@@ -148,28 +145,23 @@ class ApiContractTest {
     // ==================================================================
 
     @Test
-    fun `the device_id key is device_id`() {
-        assertEquals("device_id", ApiContract.KEY_DEVICE_ID)
-    }
-
-    @Test
     fun `the challenge key is challenge`() {
         assertEquals("challenge", ApiContract.KEY_CHALLENGE)
     }
 
     @Test
-    fun `the challenge_signature key is challenge_signature`() {
-        assertEquals("challenge_signature", ApiContract.KEY_CHALLENGE_SIGNATURE)
+    fun `the attestation key is attestation`() {
+        assertEquals("attestation", ApiContract.KEY_ATTESTATION)
+    }
+
+    @Test
+    fun `the chain key is chain`() {
+        assertEquals("chain", ApiContract.KEY_CHAIN)
     }
 
     @Test
     fun `the public_key key is public_key`() {
         assertEquals("public_key", ApiContract.KEY_PUBLIC_KEY)
-    }
-
-    @Test
-    fun `the attestation_chain key is attestation_chain`() {
-        assertEquals("attestation_chain", ApiContract.KEY_ATTESTATION_CHAIN)
     }
 
     @Test
@@ -271,11 +263,10 @@ class ApiContractTest {
     @Test
     fun `every JSON key is distinct`() {
         val keys = listOf(
-            ApiContract.KEY_DEVICE_ID,
             ApiContract.KEY_PUBLIC_KEY,
-            ApiContract.KEY_ATTESTATION_CHAIN,
+            ApiContract.KEY_ATTESTATION,
+            ApiContract.KEY_CHAIN,
             ApiContract.KEY_CHALLENGE,
-            ApiContract.KEY_CHALLENGE_SIGNATURE,
             ApiContract.KEY_NONCE,
             ApiContract.KEY_SIGNATURE,
             ApiContract.KEY_JWT,
@@ -300,20 +291,24 @@ class ApiContractTest {
     // EnrollRequest.toJson()
     // ==================================================================
 
+    private val chaine = ApiContract.Attestation.Chaine(listOf("leaf", "root"))
+    private val signature = ApiContract.Attestation.Signature("DER_B64")
+
     @Test
     fun `enroll toJson produces valid, parseable JSON`() {
-        val json = ApiContract.EnrollRequest("esid-1", "pub").toJson()
+        val json = ApiContract.EnrollRequest("esid-1", "pub", signature).toJson()
         // Must not throw: this is a well-formed JSON object.
         val obj = JSONObject(json)
         assertEquals("esid-1", obj.getString("esid"))
     }
 
     @Test
-    fun `enroll toJson carries the two mandatory fields with the right values`() {
+    fun `enroll toJson carries the two identity fields with the right values`() {
         val obj = JSONObject(
             ApiContract.EnrollRequest(
                 esid = "ESID-42",
-                publicKey = "PUBLIC_KEY_BASE64"
+                publicKey = "PUBLIC_KEY_BASE64",
+                attestation = chaine
             ).toJson()
         )
         assertEquals("ESID-42", obj.getString("esid"))
@@ -323,9 +318,7 @@ class ApiContractTest {
     @Test
     fun `enroll toJson never carries an enrolment token`() {
         // There is no token any more; the body must not resurrect one.
-        val obj = JSONObject(
-            ApiContract.EnrollRequest("e", "p", attestationChain = listOf("c")).toJson()
-        )
+        val obj = JSONObject(ApiContract.EnrollRequest("e", "p", chaine).toJson())
         assertFalse(obj.has("enroll_token"))
         assertFalse(obj.has("token"))
     }
@@ -334,71 +327,28 @@ class ApiContractTest {
     fun `enroll toJson never carries a device identifier`() {
         // THE point of the whole change: the system Android ID left the contract. It is not
         // optional, not renamed, not moved to a header. It is gone, and this test is what keeps
-        // it gone.
-        val obj = JSONObject(
-            ApiContract.EnrollRequest("e", "p", attestationChain = listOf("c")).toJson()
-        )
-        assertFalse("A device identifier came back into the enrolment body", obj.has("device_id"))
-        assertFalse(obj.has("android_id"))
-        assertFalse(obj.has("device_uid"))
+        // it gone. Both proof paths are checked.
+        for (proof in listOf(chaine, signature)) {
+            val obj = JSONObject(ApiContract.EnrollRequest("e", "p", proof).toJson())
+            assertFalse("A device identifier came back into the enrolment body", obj.has("device_id"))
+            assertFalse(obj.has("android_id"))
+            assertFalse(obj.has("device_uid"))
+        }
     }
 
     @Test
-    fun `enroll toJson with no proof carries exactly the two mandatory keys`() {
-        val obj = JSONObject(ApiContract.EnrollRequest("e", "p").toJson())
-        assertFalse(obj.has("attestation_chain"))
-        assertFalse(obj.has("challenge_signature"))
-        assertEquals(setOf("esid", "public_key"), keysOf(obj))
-    }
-
-    @Test
-    fun `enroll toJson on the attestation path carries exactly three keys`() {
-        // First path: no Keystore alias, so the key is created with the challenge sealed into it
+    fun `enroll toJson on the attestation path carries the chain only, leaf to root`() {
+        // First path: device not enrolled yet, so a key is created with the challenge sealed into it
         // and the full chain travels.
         val obj = JSONObject(
-            ApiContract.EnrollRequest("e", "p", attestationChain = listOf("leaf", "root")).toJson()
+            ApiContract.EnrollRequest(
+                "e", "p", ApiContract.Attestation.Chaine(listOf("leaf", "intermediate", "root"))
+            ).toJson()
         )
-        assertEquals(setOf("esid", "public_key", "attestation_chain"), keysOf(obj))
-    }
-
-    @Test
-    fun `enroll toJson on the possession path carries exactly three keys`() {
-        // Second path: the Keystore alias survived, so the key is unchanged and the device signs
-        // the challenge instead of re-attesting. Not a rotation.
-        val obj = JSONObject(
-            ApiContract.EnrollRequest("e", "p", challengeSignature = "SIG").toJson()
-        )
-        assertEquals(setOf("esid", "public_key", "challenge_signature"), keysOf(obj))
-        assertEquals("SIG", obj.getString("challenge_signature"))
-    }
-
-    @Test
-    fun `enroll toJson with an EMPTY attestation list omits the key`() {
-        val obj = JSONObject(
-            ApiContract.EnrollRequest("e", "p", attestationChain = emptyList()).toJson()
-        )
-        assertFalse(obj.has("attestation_chain"))
-        assertEquals(2, obj.length())
-    }
-
-    @Test
-    fun `enroll toJson with a single attestation certificate exposes a correct JSON array`() {
-        val obj = JSONObject(
-            ApiContract.EnrollRequest("e", "p", attestationChain = listOf("CERT_A")).toJson()
-        )
-        assertTrue(obj.has("attestation_chain"))
-        val arr = obj.getJSONArray("attestation_chain")
-        assertEquals(1, arr.length())
-        assertEquals("CERT_A", arr.getString(0))
-    }
-
-    @Test
-    fun `enroll toJson preserves both the content AND the order of the attestation chain`() {
-        val chain = listOf("leaf", "intermediate", "root")
-        val obj = JSONObject(
-            ApiContract.EnrollRequest("e", "p", attestationChain = chain).toJson()
-        )
-        val arr: JSONArray = obj.getJSONArray("attestation_chain")
+        assertEquals(setOf("esid", "public_key", "attestation"), keysOf(obj))
+        val att = obj.getJSONObject("attestation")
+        assertEquals(setOf("chain"), keysOf(att))
+        val arr: JSONArray = att.getJSONArray("chain")
         assertEquals(3, arr.length())
         // The order carries meaning, from leaf to root, so it must be preserved as is.
         assertEquals("leaf", arr.getString(0))
@@ -407,30 +357,25 @@ class ApiContractTest {
     }
 
     @Test
-    fun `enroll toJson with a blank challenge signature omits the key`() {
-        val obj = JSONObject(ApiContract.EnrollRequest("e", "p", challengeSignature = "").toJson())
-        assertFalse(obj.has("challenge_signature"))
+    fun `enroll toJson on the possession path carries the signature only`() {
+        // Second path: the key is unchanged and the device signs the
+        // challenge instead of re-attesting. Not a rotation.
+        val obj = JSONObject(ApiContract.EnrollRequest("e", "p", signature).toJson())
+        assertEquals(setOf("esid", "public_key", "attestation"), keysOf(obj))
+        val att = obj.getJSONObject("attestation")
+        assertEquals(setOf("signature"), keysOf(att))
+        assertEquals("DER_B64", att.getString("signature"))
+        assertFalse("No chain when the device only signs", att.has("chain"))
     }
 
     @Test
     fun `enroll toJson always carries the esid, even when it is blank`() {
-        // The esid is MANDATORY now: it is never omitted the way an optional field is. A blank one
+        // The esid is MANDATORY: it is never omitted the way an optional field is. A blank one
         // travels and the server refuses it outright, which is the behaviour we want visible here
         // rather than a body that quietly drops the key.
-        val obj = JSONObject(ApiContract.EnrollRequest("", "p").toJson())
+        val obj = JSONObject(ApiContract.EnrollRequest("", "p", signature).toJson())
         assertTrue(obj.has("esid"))
         assertEquals("", obj.getString("esid"))
-    }
-
-    @Test
-    fun `enroll toJson introduces no unexpected key`() {
-        val obj = JSONObject(
-            ApiContract.EnrollRequest(
-                "e", "p", attestationChain = listOf("c"), challengeSignature = "s"
-            ).toJson()
-        )
-        val allowed = setOf("esid", "public_key", "attestation_chain", "challenge_signature")
-        keysOf(obj).forEach { assertTrue("Unexpected key: $it", it in allowed) }
     }
 
     @Test
@@ -438,45 +383,38 @@ class ApiContractTest {
         // Quotes, backslash, braces, newline, unicode: all must survive a round trip.
         val specialEsid = "esid-special-€\"\\{}"
         val specialPub = "+/=base64==e\n\t"
-        val obj = JSONObject(ApiContract.EnrollRequest(specialEsid, specialPub).toJson())
+        val specialSig = "MIIB\"\\/\n+=="
+        val obj = JSONObject(
+            ApiContract.EnrollRequest(specialEsid, specialPub, ApiContract.Attestation.Signature(specialSig)).toJson()
+        )
         assertEquals(specialEsid, obj.getString("esid"))
         assertEquals(specialPub, obj.getString("public_key"))
+        assertEquals(specialSig, obj.getJSONObject("attestation").getString("signature"))
     }
 
     @Test
     fun `enroll toJson preserves special characters inside the attestation chain`() {
         val specialCert = "MIIB\"\\/\n+=="
         val obj = JSONObject(
-            ApiContract.EnrollRequest("e", "p", attestationChain = listOf(specialCert, "plain")).toJson()
+            ApiContract.EnrollRequest(
+                "e", "p", ApiContract.Attestation.Chaine(listOf(specialCert, "plain"))
+            ).toJson()
         )
-        val arr = obj.getJSONArray("attestation_chain")
+        val arr = obj.getJSONObject("attestation").getJSONArray("chain")
         assertEquals(specialCert, arr.getString(0))
         assertEquals("plain", arr.getString(1))
     }
 
     @Test
-    fun `enroll toJson accepts empty mandatory values without breaking`() {
-        // Empty strings are valid on the wire; only an absent or empty LIST, or a blank challenge
-        // signature, triggers omission.
-        val obj = JSONObject(ApiContract.EnrollRequest("", "").toJson())
-        assertEquals("", obj.getString("esid"))
-        assertEquals("", obj.getString("public_key"))
-        assertFalse(obj.has("attestation_chain"))
-        assertFalse(obj.has("challenge_signature"))
-    }
-
-    @Test
     fun `enroll toJson really uses the contract key constants`() {
         // Guarantees the serialisation references the KEY_ constants, with no divergent literal.
-        val obj = JSONObject(
-            ApiContract.EnrollRequest(
-                "e", "p", attestationChain = listOf("c"), challengeSignature = "s"
-            ).toJson()
-        )
+        val obj = JSONObject(ApiContract.EnrollRequest("e", "p", chaine).toJson())
         assertTrue(obj.has(ApiContract.KEY_ESID))
         assertTrue(obj.has(ApiContract.KEY_PUBLIC_KEY))
-        assertTrue(obj.has(ApiContract.KEY_ATTESTATION_CHAIN))
-        assertTrue(obj.has(ApiContract.KEY_CHALLENGE_SIGNATURE))
+        assertTrue(obj.has(ApiContract.KEY_ATTESTATION))
+        assertTrue(obj.getJSONObject(ApiContract.KEY_ATTESTATION).has(ApiContract.KEY_CHAIN))
+        val sig = JSONObject(ApiContract.EnrollRequest("e", "p", signature).toJson())
+        assertTrue(sig.getJSONObject(ApiContract.KEY_ATTESTATION).has(ApiContract.KEY_SIGNATURE))
     }
 
     @Test
@@ -505,15 +443,15 @@ class ApiContractTest {
     }
 
     @Test
-    fun `verify toJson carries device_id, nonce and signature with the right values`() {
+    fun `verify toJson carries device_uid, nonce and signature with the right values`() {
         val obj = JSONObject(
             ApiContract.VerifyRequest(
-                deviceId = "device-7",
+                deviceUid = "a".repeat(64),
                 nonce = "NONCE-123",
                 signature = "SIG-DER-BASE64"
             ).toJson()
         )
-        assertEquals("device-7", obj.getString("device_id"))
+        assertEquals("a".repeat(64), obj.getString("device_uid"))
         assertEquals("NONCE-123", obj.getString("nonce"))
         assertEquals("SIG-DER-BASE64", obj.getString("signature"))
     }
@@ -522,13 +460,13 @@ class ApiContractTest {
     fun `verify toJson carries exactly three keys`() {
         val obj = JSONObject(ApiContract.VerifyRequest("d", "n", "s").toJson())
         assertEquals(3, obj.length())
-        assertEquals(setOf("device_id", "nonce", "signature"), keysOf(obj))
+        assertEquals(setOf("device_uid", "nonce", "signature"), keysOf(obj))
     }
 
     @Test
     fun `verify toJson introduces no unexpected key`() {
         val obj = JSONObject(ApiContract.VerifyRequest("d", "n", "s").toJson())
-        val allowed = setOf("device_id", "nonce", "signature")
+        val allowed = setOf("device_uid", "nonce", "signature")
         keysOf(obj).forEach { assertTrue("Unexpected key: $it", it in allowed) }
     }
 
@@ -546,7 +484,7 @@ class ApiContractTest {
     @Test
     fun `verify toJson accepts empty values`() {
         val obj = JSONObject(ApiContract.VerifyRequest("", "", "").toJson())
-        assertEquals("", obj.getString("device_id"))
+        assertEquals("", obj.getString("device_uid"))
         assertEquals("", obj.getString("nonce"))
         assertEquals("", obj.getString("signature"))
         assertEquals(3, obj.length())
@@ -555,7 +493,7 @@ class ApiContractTest {
     @Test
     fun `verify toJson really uses the contract key constants`() {
         val obj = JSONObject(ApiContract.VerifyRequest("d", "n", "s").toJson())
-        assertTrue(obj.has(ApiContract.KEY_DEVICE_ID))
+        assertTrue(obj.has(ApiContract.KEY_DEVICE_UID))
         assertTrue(obj.has(ApiContract.KEY_NONCE))
         assertTrue(obj.has(ApiContract.KEY_SIGNATURE))
     }

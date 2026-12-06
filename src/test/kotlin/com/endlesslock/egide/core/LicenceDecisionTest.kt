@@ -144,7 +144,7 @@ class LicenceDecisionTest {
     // ---------------- estInhibe (the GATE) ----------------
 
     private val sourcesPremium = listOf(WipeSource.CONNECTIVITY, WipeSource.ONION, WipeSource.SMS, WipeSource.DEAD_MAN)
-    private val sourcesGratuites = listOf(WipeSource.LOCK_TIMEOUT, WipeSource.FAILED_CODE, WipeSource.TAMPER, WipeSource.ADMIN_DISABLE, WipeSource.PANIC)
+    private val sourcesGratuites = listOf(WipeSource.LOCK_TIMEOUT, WipeSource.FAILED_CODE, WipeSource.TAMPER, WipeSource.ADMIN_DISABLE, WipeSource.PANIC, WipeSource.REINITIALISATION)
 
     @Test
     fun `the gate inhibits the premium sources when SUSPENDED`() {
