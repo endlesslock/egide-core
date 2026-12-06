@@ -37,7 +37,7 @@ the other case.
 
 | Version | Date | SHA-256 of the package | Commit |
 |---|---|---|---|
-| _none published yet_ | | | |
+| 0.1.1903645374 | 2026-12-06 | `bdbc54f2b3df359ec82438f74eaf3139d097773b06cdcac8cb8ca97f545afba0` | `4c06730` |
 
 The table is filled in as releases ship. The **Commit** column gives the revision of this repository
 that corresponds to the release, so you can read the decision logic that was current at the time.
