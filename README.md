@@ -3,6 +3,7 @@
 This repository publishes the decision core of **Egide**, an anti-theft application for Android
 devices, so that anyone can read the rules that govern when it erases data, and run the tests that
 lock those rules down.
+This repository describes Egide 0.1.1903645374.
 
 Egide is made and sold by EndlessLock: **https://endlesslock.com**
 Contact: support@endlesslock.com
